@@ -118,7 +118,9 @@ function tokensCard(t) {
             ${x.active ? html`<span class="badge sev-good">actif</span>` : html`<span class="badge sev-info">${x.revoked_at ? "révoqué" : "expiré"}</span>`}</div>
           <div class="meta">créé par ${x.created_by} ${fmtAgo(x.created_at)} · expire le ${fmtDate(x.expires_at, false)} ·
             ${x.last_used_at ? `dernière utilisation ${fmtAgo(x.last_used_at)} depuis ${x.last_used_ip} (${x.use_count} min. d'activité)` : "jamais utilisé"}</div></div>
-          ${x.active ? html`<button class="btn sm ghost danger" data-action="token-revoke" data-id="${x.id}" data-name="${x.name}">${icon("ban")}Révoquer</button>` : ""}</div>`)}</div>` : ""}
+          ${x.active
+            ? html`<button class="btn sm ghost danger" data-action="token-revoke" data-id="${x.id}" data-name="${x.name}">${icon("ban")}Révoquer</button>`
+            : html`<button class="btn sm ghost" data-action="token-delete" data-id="${x.id}" data-name="${x.name}">${icon("trash-2")}Supprimer</button>`}</div>`)}</div>` : ""}
     </div></div>`;
 }
 App.actions["token-new"] = () => {
@@ -142,6 +144,10 @@ App.actions["token-create"] = async () => {
       foot: html`<button class="btn" data-action="ingest-copy">${icon("copy")}Copier</button><button class="btn primary" data-action="close-reload">Terminé</button>`,
     });
   } catch (e) { toast(e.message, "error"); }
+};
+App.actions["token-delete"] = async (el) => {
+  if (!(await confirmDialog(`Supprimer « ${el.dataset.name} » ?`, "Ce jeton ne fonctionne plus ; il disparaîtra de la liste.", "Supprimer"))) return;
+  try { await DEL(`/api/tokens/${el.dataset.id}/purge`); toast("Jeton supprimé."); refresh(); } catch (e) { toast(e.message, "error"); }
 };
 App.actions["token-revoke"] = async (el) => {
   if (!(await confirmDialog(`Révoquer « ${el.dataset.name} » ?`, "L'outil qui l'utilise perdra immédiatement l'accès.", "Révoquer"))) return;

@@ -64,6 +64,21 @@ async def create_token(body: TokenIn, request: Request, user: dict = Depends(sec
     return {"token": token, "expires_at": now + body.days * 86400}
 
 
+@router.delete("/{token_id}/purge")
+async def delete_token(token_id: int, request: Request, user: dict = Depends(sec.require_admin)):
+    """Supprime définitivement un jeton révoqué ou expiré (il ne sert plus et encombrait la liste).
+    Un jeton encore actif doit d'abord être révoqué : on ne supprime pas un accès en service par mégarde."""
+    _admin_session(request, user)
+    row = await db.fetchone("SELECT name, revoked_at, expires_at FROM api_tokens WHERE id = ?", (token_id,))
+    if not row:
+        raise HTTPException(404, "Jeton introuvable.")
+    if row["revoked_at"] is None and row["expires_at"] > time.time():
+        raise HTTPException(409, "Jeton encore actif : révoquez-le d'abord.")
+    await db.execute("DELETE FROM api_tokens WHERE id = ?", (token_id,))
+    print(f"LogSonar: jeton de lecture « {row['name']} » supprimé par {user['username']}.")
+    return {"ok": True}
+
+
 @router.delete("/{token_id}")
 async def revoke_token(token_id: int, request: Request, user: dict = Depends(sec.require_admin)):
     _admin_session(request, user)
