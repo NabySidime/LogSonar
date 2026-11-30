@@ -112,6 +112,10 @@ async def index(request: Request):
 async def websocket(ws: WebSocket):
     user = await security.websocket_user(ws)
     if user is None:
+        # Accepter puis fermer avec 4401 : refusée avant l'acceptation, la connexion n'arrive au
+        # navigateur que comme une coupure (1006) et il retentait sans fin (403 en série dans les
+        # journaux, fausses alertes) au lieu d'aller à la page de connexion.
+        await ws.accept()
         await ws.close(code=4401)
         return
     await ws.accept()

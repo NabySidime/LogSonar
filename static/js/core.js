@@ -131,11 +131,20 @@ const STATUS_LABEL = { open: "Ouverte", acknowledged: "Prise en compte", resolve
 // ---------------------------------------------------------------------------
 // API
 // ---------------------------------------------------------------------------
+// Session expirée : une seule redirection vers la connexion, plus aucune requête ni reconnexion après
+function goLogin() {
+  if (App.leaving) return;
+  App.leaving = true;
+  try { if (App.ws) App.ws.close(); } catch (e) { /* déjà fermé */ }
+  window.location.replace("/login");
+}
+
 async function api(method, url, body) {
+  if (App.leaving) throw new Error("Session expirée");
   const opts = { method, credentials: "same-origin", headers: { "X-LogSonar": "1" } };
   if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
   const res = await fetch(url, opts);
-  if (res.status === 401) { window.location.replace("/login"); throw new Error("Session expirée"); }
+  if (res.status === 401) { goLogin(); throw new Error("Session expirée"); }
   let data = null;
   try { data = await res.json(); } catch (e) { /* pas de corps */ }
   if (!res.ok) {
@@ -331,6 +340,17 @@ const App = {
 
 function on(type, fn) { App.listeners[type] = fn; }
 
+// Avant de retenter le direct : la session est-elle encore valable ? (/api/auth/status ne demande
+// pas de session et ne compte pas comme un échec). Expirée : page de connexion, sans autre tentative.
+async function reconnectWS() {
+  if (App.leaving) return;
+  try {
+    const res = await fetch("/api/auth/status", { credentials: "same-origin", cache: "no-store" });
+    if (res.ok && (await res.json()).authenticated === false) { goLogin(); return; }
+  } catch (e) { /* réseau coupé : on retente plus tard */ }
+  connectWS();
+}
+
 function connectWS() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
@@ -343,10 +363,11 @@ function connectWS() {
     ws.send(JSON.stringify({ type: "logs", enabled: App.page === "logs" }));
   };
   ws.onclose = (e) => {
+    if (App.leaving) return;
     live.className = "live off"; $(".txt", live).textContent = "Hors ligne";
     if (typeof Alarm !== "undefined") Alarm.onConnection(false);
-    if (e.code === 4401) { window.location.replace("/login"); return; }
-    setTimeout(connectWS, Math.min(App.wsRetry *= 2, 30) * 1000);
+    if (e.code === 4401) { goLogin(); return; }
+    setTimeout(reconnectWS, Math.min(App.wsRetry *= 2, 30) * 1000);
   };
   ws.onmessage = (ev) => {
     let msg;
@@ -490,7 +511,7 @@ Object.assign(App.actions, {
   logout: async () => {
     if (!(await confirmDialog("Se déconnecter ?", "Vous devrez saisir à nouveau votre mot de passe et votre code de double authentification.", "Se déconnecter", false))) return;
     try { await POST("/api/auth/logout"); } catch (e) { /* déjà déconnecté */ }
-    window.location.replace("/login");
+    goLogin();
   },
 });
 
