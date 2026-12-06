@@ -359,10 +359,22 @@ def _token_from_request(request: Request) -> str | None:
     return request.cookies.get(SESSION_COOKIE)
 
 
+def _remember_own_request(request: Request) -> None:
+    """Note la requête telle que le proxy la journalise (chemin et paramètres bruts) :
+    l'analyse du log du proxy ne la prendra pas pour une attaque."""
+    from .detection.engine import own_requests
+    path = request.scope.get("raw_path") or request.url.path.encode()
+    query = request.scope.get("query_string") or b""
+    target = (path + (b"?" + query if query else b"")).decode("latin-1")
+    own_requests.record(client_ip(request), request.method, target)
+
+
 async def current_user(request: Request) -> dict:
     token = _token_from_request(request)
     if token and token.startswith(READ_TOKEN_PREFIX):
-        return await _reader_from_token(token, request)
+        reader = await _reader_from_token(token, request)
+        _remember_own_request(request)
+        return reader
     user = await _user_from_token(token)
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session invalide ou expirée")
@@ -371,6 +383,7 @@ async def current_user(request: Request) -> dict:
     if request.method not in ("GET", "HEAD", "OPTIONS") and not request.headers.get(CSRF_HEADER):
         if not request.headers.get("authorization"):
             raise HTTPException(status_code=403, detail="En-tête de sécurité manquant")
+    _remember_own_request(request)
     return user
 
 
