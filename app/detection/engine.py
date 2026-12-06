@@ -165,6 +165,41 @@ behavior = Behavior()
 
 
 # ---------------------------------------------------------------------------
+# Requêtes servies par LogSonar lui-même
+# ---------------------------------------------------------------------------
+class OwnRequests:
+    """
+    Requêtes que LogSonar vient de servir à un utilisateur authentifié (session ou
+    jeton de lecture). Elles repassent ensuite dans le log du proxy placé devant
+    LogSonar : une recherche « /.hg/hgrc » dans la page Menaces y ressemblait à une
+    attaque réussie (« Fichier sensible exposé »). Seule une requête authentifiée est
+    notée, avec l'IP du client : un attaquant ne peut pas s'inscrire ici.
+    """
+    TTL = 600          # le log du proxy arrive en quelques secondes
+    MAX = 5000         # borne mémoire
+
+    def __init__(self) -> None:
+        self._seen: dict[tuple[str, str, str], float] = {}
+
+    def record(self, ip: str, method: str, target: str, now: Optional[float] = None) -> None:
+        if not ip or not target:
+            return
+        now = now or time.time()
+        if len(self._seen) >= self.MAX:
+            self._seen = {k: t for k, t in self._seen.items() if now - t < self.TTL}
+            while len(self._seen) >= self.MAX:
+                self._seen.pop(next(iter(self._seen)))
+        self._seen[(ip, method, target[:MAX_LINE])] = now
+
+    def matches(self, ip: str, method: str, target: str, now: Optional[float] = None) -> bool:
+        t = self._seen.get((ip, method, target[:MAX_LINE]))
+        return t is not None and (now or time.time()) - t < self.TTL
+
+
+own_requests = OwnRequests()
+
+
+# ---------------------------------------------------------------------------
 # Point d'entrée
 # ---------------------------------------------------------------------------
 def analyze(raw_line: str, container: str, replay: bool = False) -> dict:
@@ -201,6 +236,10 @@ def analyze(raw_line: str, container: str, replay: bool = False) -> dict:
     event.update(http)
     event["kind"] = "web"
     if _whitelisted(http["ip"]):
+        return event
+    # Requête de l'interface LogSonar (recherche, filtres) servie à un utilisateur connecté
+    if (http["status"].isdigit() and int(http["status"]) < 400
+            and own_requests.matches(http["ip"], http["method"], http["path"])):
         return event
 
     url = normalize(http["path"])
